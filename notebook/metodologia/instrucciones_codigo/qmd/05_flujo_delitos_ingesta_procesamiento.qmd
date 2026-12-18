@@ -1,0 +1,320 @@
+---
+title: "Ingesta y Procesamiento Mensual de Microdatos SIEDCO (2022-2026)"
+subtitle: "Bogo-Atrack · Guía de Código en R"
+date: "2026-12-01"
+lang: es
+format:
+  pdf:
+    pdf-engine: pdflatex
+    documentclass: article
+    papersize: letter
+    fontsize: 10pt
+    linestretch: 1.15
+    toc: true
+    toc-depth: 3
+    number-sections: true
+    colorlinks: true
+    geometry:
+      - top=25mm
+      - bottom=25mm
+      - left=20mm
+      - right=20mm
+    fig-width: 7.5
+    fig-height: 4.5
+    fig-pos: 'H'
+    include-in-header:
+      text: |
+        \usepackage{microtype}
+        \usepackage{charter}
+        \usepackage{fvextra}
+        \usepackage{xcolor}
+        \usepackage{float}
+        \floatplacement{figure}{H}
+        \makeatletter
+        \def\@minipagerestore{\setlength{\parskip}{5pt}}
+        \makeatother
+        \usepackage{tikz}
+        \usetikzlibrary{shapes.geometric, arrows.meta, positioning}
+        \definecolor{NavyBlue}{HTML}{1B365D}
+        \definecolor{CrimeEdge}{HTML}{B45309}
+        \definecolor{CrimeSoft}{HTML}{FEF3C7}
+        \definecolor{GraySoft}{HTML}{F3F4F6}
+        \DefineVerbatimEnvironment{Highlighting}{Verbatim}{breaklines,commandchars=\\\{\},fontsize=\scriptsize}
+        \DeclareUnicodeCharacter{00D7}{\ensuremath{\times}}
+        \DeclareUnicodeCharacter{2714}{\ensuremath{\checkmark}}
+        \DeclareUnicodeCharacter{2139}{i}
+        \DeclareUnicodeCharacter{2192}{\ensuremath{\rightarrow}}
+execute:
+  eval: true
+  echo: false
+  warning: false
+  message: false
+---
+
+Este documento explica línea por línea cómo funcionan `descarga_delitos_sdscj.R` y `procesamiento_delitos.R` tras la migración a **microdatos mensuales oficiales (`SIEDCO.csv`)** del Observatorio de Seguridad, Convivencia y Justicia (OAIEE / SDSCJ) para las **19 localidades urbanas de Bogotá (enero de 2022 – septiembre de 2026)**. Para leer las tablas de código: a la izquierda está el código original con su número de línea; a la derecha, qué hace (`L` indica las líneas explicadas), y la frase en cursiva al final resume la idea sin tecnicismos.
+
+# Conceptos clave: microdatos SIEDCO, malla mensual y 3 modalidades
+
+\begin{center}
+\begin{tikzpicture}[
+  node distance=0.5cm,
+  every node/.style={font=\sffamily\footnotesize},
+  stepbox/.style={rectangle, rounded corners=4pt, draw=CrimeEdge, fill=CrimeSoft!60, thick, text width=12.2cm, align=center, inner sep=5pt},
+  filebox/.style={rectangle, rounded corners=2pt, draw=NavyBlue!70, fill=GraySoft, dashed, text width=11.8cm, align=center, inner sep=4pt},
+  arrow/.style={-{Stealth[length=2.6mm, width=1.8mm]}, thick, draw=NavyBlue}
+]
+\node[stepbox] (s1) {\textbf{1. Ingesta (\texttt{descarga\_delitos\_sdscj.R})}: Descarga \texttt{SIEDCO.csv} desde el Observatorio SCJ + GeoJSON cartogr\'afico};
+\node[filebox, below=of s1] (f1) {\textbf{Crudo}: \texttt{data/raw/delitos/SIEDCO.csv} (376.185 registros, corte sep-2026) + \texttt{localidades\_bogota\_raw.geojson}};
+\node[stepbox, below=of f1] (s2) {\textbf{2. Procesamiento (\texttt{procesamiento\_delitos.R})}: Filtra 2022--2026 y loc. 1--19, homologa tildes y agrega por mes};
+\node[filebox, below=of s2] (f2) {\textbf{Limpio}: \texttt{delitos\_localidad\_mensual.parquet} (1.083 filas: $19 \times 57$ meses $\times$ 8 cols)};
+\draw[arrow] (s1) -- (f1);
+\draw[arrow] (f1) -- (s2);
+\draw[arrow] (s2) -- (f2);
+\end{tikzpicture}
+\end{center}
+
+- **Microdatos `SIEDCO.csv` vs. GeoJSON anual:** el GeoJSON de Datos Abiertos Bogotá (`dai_geojson.zip`) solo contiene acumulados anuales (`CMHP22CONT`..`26CONT`), por lo que no permite construir series mensuales reales por localidad. En contraste, el botón *«Descarga microdato de seguimiento a delitos de alto impacto»* del Observatorio SCJ (`https://oaiee.scj.gov.co/DatosDescarga/SIEDCO.csv`) entrega directamente un CSV separado por `;` con **376.185 registros** desagregados por `ANIO`, `MES`, `HECHO`, `LOCALIDAD`, `COD_LOCALIDAD` y `CANTIDAD` (corte a `30/09/2026`). Conservamos `localidades_bogota_raw.geojson` únicamente como capa cartográfica para los mapas.
+- **Por qué modelamos 3 modalidades patrimoniales (`hurto_personas`, `hurto_residencias`, `hurto_motos`):** entre los 12 hechos de alto impacto de SIEDCO, elegimos las tres modalidades patrimoniales cotidianas que más deterioran la percepción ciudadana de seguridad en Bogotá, explicando por qué el miedo al delito diverge de las cifras de homicidios (Restrepo & Moreno, 2007, *"Bogotá: ¿más crimen?, ¿más miedo?"*, *Desarrollo y Sociedad* 59, DOI: `10.13043/dys.59.5`; CCB EPV; DANE ECSC).
+- **Malla completa `19 localidades × 57 meses` (`1.083` filas):** cruzamos las 19 localidades urbanas (excluyendo `20` Sumapaz rural y `99` Sin Localización) con los 57 meses de `2022-01` a `2026-09`, rellenando con `0L` cualquier celda sin denuncias registradas para exportar únicamente `delitos_localidad_mensual.parquet` (`1.083` filas × `8` cols).
+
+---
+
+# Script de ingesta: `descarga_delitos_sdscj.R`
+
+Descarga `SIEDCO.csv` desde `oaiee.scj.gov.co/DatosDescarga/SIEDCO.csv` (con `User-Agent` de navegador para evitar *timeouts*) y mantiene el GeoJSON cartográfico en `data/raw/delitos/`.
+
+## Encabezado, descarga con caché y validación
+
+:::: {layout="[54, -3, 43]" layout-valign="top"}
+::: {}
+
+```{.r .numberLines startFrom="13"}
+## 1.1 Opciones globales y semilla ----
+options(scipen = 999)
+set.seed(20261014)
+
+## 1.2 Carga de librerías y resolución de conflictos ----
+library(here)
+library(conflicted)
+library(sf)
+library(dplyr)
+library(httr)
+library(data.table)
+
+conflict_prefer("filter", "dplyr", quiet = TRUE)
+conflict_prefer("lag",    "dplyr", quiet = TRUE)
+conflict_prefer("select", "dplyr", quiet = TRUE)
+
+## 1.3 Rutas relativas de almacenamiento ----
+ruta_raw_delitos <- here("data", "raw", "delitos")
+archivo_siedco   <- file.path(ruta_raw_delitos, "SIEDCO.csv")
+archivo_geojson  <- file.path(ruta_raw_delitos, "localidades_bogota_raw.geojson")
+
+if (!dir.exists(ruta_raw_delitos)) {
+  dir.create(ruta_raw_delitos, recursive = TRUE, showWarnings = FALSE)
+}
+```
+
+:::
+
+::: {}
+
+- **L13–27 (Entorno):** Desactiva notación científica, fija semilla `20261014` y carga `{httr}`, `{data.table}`, `{sf}`, `{dplyr}` y `{here}`, resolviendo conflictos con `conflicted`.
+- **L29–35 (Rutas):** Define `archivo_siedco` (`SIEDCO.csv`) y `archivo_geojson` (solo para polígonos de mapas) creando `data/raw/delitos/` si falta.
+
+*Preparamos herramientas y rutas portables antes de descargar.*
+
+:::
+::::
+
+:::: {layout="[54, -3, 43]" layout-valign="top"}
+::: {}
+
+```{.r .numberLines startFrom="39"}
+url_siedco_csv <- "https://oaiee.scj.gov.co/DatosDescarga/SIEDCO.csv"
+url_zip_sdscj  <- "https://datosabiertos.bogota.gov.co/dataset/7b270013-42ca-436b-9c1e-3bcb7d280c6b/resource/aba0e25d-d407-45f4-9a98-327493b538bd/download/dai_geojson.zip"
+
+descargar_siedco_csv <- function() {
+  resp <- GET(
+    url_siedco_csv,
+    user_agent("Mozilla/5.0"),
+    write_disk(archivo_siedco, overwrite = TRUE),
+    timeout(180)
+  )
+  if (status_code(resp) != 200) {
+    stop("Error al descargar SIEDCO.csv (HTTP ", status_code(resp), ").")
+  }
+  message("✔ Microdatos SIEDCO.csv guardados en: ", archivo_siedco)
+}
+```
+
+:::
+
+::: {}
+
+- **L39–53 (Descarga `SIEDCO.csv`):** Descarga directa del CSV completo (`33,4 MB`) usando `httr::user_agent("Mozilla/5.0")` y `timeout(180)`. Si el servidor responde distinto de `200`, detiene con error explícito.
+- **L76–105 (Caché y auditoría):** Si `SIEDCO.csv` y el GeoJSON ya existen localmente, omite la descarga remota (modo *offline* reproducible) y verifica con `fread(..., select = ...)` que contenga `2022:2026`, mes `9` de `2026` y las 3 modalidades objetivo.
+
+*Bajamos el CSV oficial una sola vez y validamos su corte temporal.*
+
+:::
+::::
+
+```{r}
+#| label: tbl-preview-siedco-raw
+#| tbl-cap: "Vista previa de microdatos crudos (data/raw/delitos/SIEDCO.csv: 376.185 filas)"
+
+siedco_ej <- data.table::fread(
+  here::here("data", "raw", "delitos", "SIEDCO.csv"),
+  sep = ";",
+  encoding = "UTF-8",
+  nrows = 5,
+  select = c("ANIO", "MES", "HECHO", "LOCALIDAD", "COD_LOCALIDAD", "CANTIDAD")
+)
+
+knitr::kable(siedco_ej)
+```
+
+---
+
+# Script de procesamiento: `procesamiento_delitos.R`
+
+Lee `SIEDCO.csv`, filtra el periodo `2022–2026` (hasta septiembre `2026`), homologa tildes de las `19` localidades urbanas, agrega sobre la malla completa `19 × 57` y exporta `delitos_localidad_mensual.parquet` (`1.083` filas).
+
+## Lectura, homologación y malla mensual (`1.083` filas)
+
+:::: {layout="[54, -3, 43]" layout-valign="top"}
+::: {}
+
+```{.r .numberLines startFrom="45"}
+siedco_raw <- fread(
+  archivo_siedco,
+  sep = ";",
+  encoding = "UTF-8",
+  select = c("ANIO", "MES", "HECHO", "LOCALIDAD", "COD_LOCALIDAD", "CANTIDAD")
+) |>
+  as_tibble()
+
+modalidades_objetivo <- c(
+  "HURTO A PERSONAS"    = "hurto_personas",
+  "HURTO A RESIDENCIAS" = "hurto_residencias",
+  "HURTO MOTOCICLETAS"  = "hurto_motos"
+)
+
+df_siedco_filtrado <- siedco_raw |>
+  filter(
+    ANIO %in% 2022:2026,
+    COD_LOCALIDAD %in% 1:19,
+    HECHO %in% names(modalidades_objetivo)
+  ) |>
+  mutate(
+    codigo_localidad = sprintf("%02d", as.integer(COD_LOCALIDAD)),
+    año              = as.integer(ANIO),
+    mes              = as.integer(MES),
+    fecha_mes        = as.Date(sprintf("%04d-%02d-01", año, mes)),
+    modalidad        = unname(modalidades_objetivo[HECHO]),
+    localidad        = str_to_title(trimws(LOCALIDAD)),
+    localidad        = case_when(
+      localidad == "Usaquen"            ~ "Usaquén",
+      localidad == "San Cristobal"      ~ "San Cristóbal",
+      localidad == "Engativa"           ~ "Engativá",
+      localidad == "Fontibon"           ~ "Fontibón",
+      localidad %in% c("Candelaria", "La Candelaria") ~ "La Candelaria",
+      localidad == "Los Martires"       ~ "Los Mártires",
+      localidad == "Antonio Narino"     ~ "Antonio Nariño",
+      localidad == "Ciudad Bolivar"     ~ "Ciudad Bolívar",
+      TRUE                              ~ localidad
+    )
+  ) |>
+  filter(fecha_mes <= as.Date("2026-09-01"))
+```
+
+:::
+
+::: {}
+
+- **L45–57 (Lectura selectiva):** `fread(..., select = ...)` lee solo las 6 columnas necesarias de las `376.185` filas en menos de un segundo y define el diccionario `modalidades_objetivo`.
+- **L63–91 (Filtro y homologación):** Filtra años `2022:2026`, códigos urbanos `1:19` (excluyendo Sumapaz `20` y `99`), construye `fecha_mes` (`YYYY-MM-01`), formatea `codigo_localidad` a 2 dígitos (`"01"`..`"19"`) y corrige tildes y `"La Candelaria"`.
+
+*Filtramos solo las 19 localidades urbanas, las 3 modalidades y el corte septiembre 2026.*
+
+:::
+::::
+
+:::: {layout="[54, -3, 43]" layout-valign="top"}
+::: {}
+
+```{.r .numberLines startFrom="93"}
+catalogo_locs <- df_siedco_filtrado |>
+  distinct(codigo_localidad, localidad) |>
+  arrange(codigo_localidad)
+
+malla_mensual <- expand_grid(
+  codigo_localidad = catalogo_locs$codigo_localidad,
+  fecha_mes        = seq.Date(as.Date("2022-01-01"), as.Date("2026-09-01"), by = "month")
+) |>
+  left_join(catalogo_locs, by = "codigo_localidad") |>
+  mutate(
+    año = as.integer(format(fecha_mes, "%Y")),
+    mes = as.integer(format(fecha_mes, "%m"))
+  )
+
+conteos_mensuales <- df_siedco_filtrado |>
+  group_by(codigo_localidad, fecha_mes, modalidad) |>
+  summarise(casos = sum(CANTIDAD, na.rm = TRUE), .groups = "drop") |>
+  pivot_wider(names_from = modalidad, values_from = casos, values_fill = 0L)
+
+panel_delitos_mensual <- malla_mensual |>
+  left_join(conteos_mensuales, by = c("codigo_localidad", "fecha_mes")) |>
+  mutate(
+    hurto_personas    = coalesce(as.integer(hurto_personas), 0L),
+    hurto_residencias = coalesce(as.integer(hurto_residencias), 0L),
+    hurto_motos       = coalesce(as.integer(hurto_motos), 0L)
+  ) |>
+  select(
+    codigo_localidad, localidad, año, mes, fecha_mes,
+    hurto_personas, hurto_residencias, hurto_motos
+  ) |>
+  arrange(codigo_localidad, fecha_mes)
+```
+
+:::
+
+::: {}
+
+- **L93–109 (Malla y pivoteo):** `expand_grid()` garantiza las `1.083` filas (`19 × 57` meses) sin huecos; `pivot_wider(..., values_fill = 0L)` pasa las 3 modalidades a columnas.
+- **L110–124 (Panel mensual):** Consolida `panel_delitos_mensual` con las 3 columnas de hurto como enteros (`0L` si no hubo casos).
+- **L126–134 (Auditoría y Parquet):** Verifica `1.083` filas mensuales (`19 × 57`) y `19` localidades antes de exportar `delitos_localidad_mensual.parquet`.
+
+*Entregamos un único panel mensual limpio y completo (1.083 filas).*
+
+:::
+::::
+
+```{r}
+#| label: tbl-preview-delitos-mensual
+#| tbl-cap: "Vista previa del panel mensual consolidado (delitos_localidad_mensual.parquet: 1.083 filas × 8 cols)"
+
+del_mes <- arrow::read_parquet(
+  here::here("data", "processed", "01_delitos", "delitos_localidad_mensual.parquet")
+) |>
+  dplyr::filter(localidad == "Fontibón", año == 2026) |>
+  dplyr::slice_head(n = 5)
+
+knitr::kable(del_mes)
+```
+
+# Seguimiento del flujo y ejecución
+
+| N.° | Etapa | Qué se le hace | Tamaño resultante |
+| :---: | :--- | :--- | :--- |
+| 1 | Ingesta (`SIEDCO.csv`) | Descarga directa de microdatos OAIEE/SCJ | **376.185 registros** (2018–sep. 2026) |
+| 2 | Filtro y homologación | Años `2022–2026`, `COD_LOCALIDAD` `1:19`, 3 modalidades | Subconjunto limpio de hurtos |
+| 3 | Panel mensual | Malla `19 × 57` meses + `pivot_wider()` | **1.083 filas** × **8 columnas** |
+
+: Transformación de los microdatos de delitos en cada etapa
+
+- **Cómo ejecutarlo** (vía `source(here::here(...))` o desde `master.R`):
+  1. Ingesta: `scripts/01_ingesta/01_delitos/descarga_delitos_sdscj.R`
+  2. Procesamiento: `scripts/02_procesamiento/01_delitos/procesamiento_delitos.R`
+  3. Integración con población (tasas mensuales): `scripts/02_procesamiento/02_poblacion/procesamiento_poblacion.R`

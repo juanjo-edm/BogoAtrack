@@ -1,0 +1,40 @@
+# Archivos de entorno y secretos locales
+.Renviron
+.Renviron.local
+.env
+.env.*
+
+# Sesión y metadatos de R / RStudio
+.Rproj.user/
+.Rhistory
+.RData
+.Ruserdata
+*.RDataTmp
+
+# Artefactos locales de publicación rsconnect (Connect Cloud usa app/manifest.json)
+rsconnect/
+app/rsconnect/
+
+# Temporales y cachés de Quarto / LaTeX
+/.quarto/
+**/.quarto/
+**/*.quarto_ipynb
+*_cache/
+*_files/
+*.aux
+*.log
+*.out
+*.toc
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+*.tex
+
+# Respaldo binario redundante (el pipeline lee el archivo .parquet)
+data/raw/noticias/noticias_google_news_consolidado.rds
+
+# Archivos del sistema operativo y editores
+.DS_Store
+Thumbs.db
+*~
+*.swp

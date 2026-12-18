@@ -1,0 +1,116 @@
+name: CI - Bogo-Atrack
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validar sintaxis R, bundle Shiny y manifest.json
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout del repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar R
+        uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+
+      - name: Verificar sintaxis de todos los scripts R y app/app.R
+        shell: Rscript {0}
+        run: |
+          archivos_r <- c(
+            "app/app.R",
+            list.files("scripts", pattern = "\\.R$", recursive = TRUE, full.names = TRUE)
+          )
+          stopifnot(length(archivos_r) > 0)
+          for (f in archivos_r) {
+            parse(file = f)
+          }
+          cat(sprintf("OK: %d archivos R parseados sin errores de sintaxis.\n", length(archivos_r)))
+
+      - name: Verificar portabilidad de app/app.R para Posit Connect Cloud
+        shell: Rscript {0}
+        run: |
+          codigo <- readLines("app/app.R", warn = FALSE)
+          codigo_sin_comentarios <- sub("#.*$", "", codigo)
+          if (any(grepl("\\bsetwd\\s*\\(", codigo_sin_comentarios))) {
+            stop("app/app.R no debe usar setwd().")
+          }
+          if (any(grepl("library\\s*\\(\\s*['\"]?here['\"]?\\s*\\)|here::here\\s*\\(", codigo_sin_comentarios))) {
+            stop("app/app.R debe resolver rutas relativas dentro de app/ sin depender de here::here().")
+          }
+          cat("OK: app/app.R usa rutas autocontenidas compatibles con Posit Connect Cloud.\n")
+
+      - name: Verificar integridad y sincronía del bundle Shiny (.rds)
+        shell: Rscript {0}
+        run: |
+          ruta_app <- "app/data/datos_consolidados_shiny.rds"
+          ruta_proc <- "data/processed/datos_consolidados_shiny.rds"
+          stopifnot(file.exists(ruta_app), file.exists(ruta_proc))
+
+          md5_app <- unname(tools::md5sum(ruta_app))
+          md5_proc <- unname(tools::md5sum(ruta_proc))
+          if (!identical(md5_app, md5_proc)) {
+            stop(sprintf(
+              "Desincronización entre %s (%s) y %s (%s). Ejecute scripts/master.R.",
+              ruta_app, md5_app, ruta_proc, md5_proc
+            ))
+          }
+
+          bundle <- readRDS(ruta_app)
+          claves_req <- c(
+            "panel_localidades", "clusters_perfiles", "clusters_sentimiento",
+            "geometrias", "corpus_stats_mes", "corpus_stats_anio",
+            "lexicos_info", "peak_docs", "measures_long", "global_index",
+            "attributions", "meta_pipeline"
+          )
+          faltantes <- setdiff(claves_req, names(bundle))
+          if (length(faltantes) > 0) {
+            stop("Faltan componentes en el bundle Shiny: ", paste(faltantes, collapse = ", "))
+          }
+
+          n_locs <- length(unique(bundle$panel_localidades$codigo_localidad))
+          stopifnot(n_locs == 19L, nrow(bundle$clusters_perfiles) == 19L)
+          cat(sprintf("OK: bundle Shiny verificado (%d localidades, MD5 %s).\n", n_locs, md5_app))
+
+      - name: Verificar app/manifest.json para Posit Connect Cloud
+        shell: python3 {0}
+        run: |
+          import hashlib
+          import json
+          from pathlib import Path
+
+          app_dir = Path("app")
+          manifest_path = app_dir / "manifest.json"
+          assert manifest_path.exists(), "Falta app/manifest.json. Genérelo con rsconnect::writeManifest(appDir = 'app')."
+
+          manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+          assert manifest.get("metadata", {}).get("appmode") == "shiny", "manifest.json debe tener appmode = 'shiny'."
+          packages = manifest.get("packages", {})
+          for pkg in ["shiny", "bslib", "dplyr", "plotly", "DT", "leaflet", "sf", "htmltools"]:
+            assert pkg in packages, f"Falta el paquete requerido '{pkg}' en app/manifest.json."
+
+          files = manifest.get("files", {})
+          for req_file in ["app.R", "data/datos_consolidados_shiny.rds"]:
+            assert req_file in files, f"Falta '{req_file}' en files de app/manifest.json."
+
+          for rel_path, meta in files.items():
+            target = app_dir / rel_path
+            assert target.exists(), f"El archivo '{rel_path}' declarado en app/manifest.json no existe."
+            expected_md5 = meta.get("checksum")
+            actual_md5 = hashlib.md5(target.read_bytes()).hexdigest()
+            assert actual_md5 == expected_md5, (
+              f"Checksum desactualizado para '{rel_path}': manifest={expected_md5}, disco={actual_md5}. "
+              "Ejecute rsconnect::writeManifest(appDir = 'app', appFiles = c('app.R', 'data/datos_consolidados_shiny.rds'))."
+            )
+
+          print(f"OK: app/manifest.json válido ({len(packages)} paquetes, {len(files)} archivos con checksum sincronizado).")

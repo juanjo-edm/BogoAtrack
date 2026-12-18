@@ -1,0 +1,6 @@
+espacio,silueta_media,n_silueta_neg,wss,ari_vs_base,pca_var_pc1,pca_var_pc2,pca_var_acum_2d
+Z-score (base),0.5211,0,13.6532,1,0.7331,0.2358,0.9689
+"Min-Max [0, 1]",0.5614,0,1.0106,1,0.7331,0.2358,0.9689
+Robusto (Mediana / IQR),0.4562,1,15.5923,0.8484,0.7331,0.2358,0.9689
+Log(1 + x) + Z-score,0.4442,0,15.278,0.338,0.7331,0.2358,0.9689
+"PCA (PC1 + PC2 = 96,9% var)",0.5539,0,11.983,1,0.7331,0.2358,0.9689
