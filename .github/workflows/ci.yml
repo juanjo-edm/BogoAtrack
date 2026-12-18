@@ -53,6 +53,7 @@ jobs:
       - name: Verificar integridad y sincronía del bundle Shiny (.rds)
         shell: Rscript {0}
         run: |
+          options(warn = 2)
           ruta_app <- "app/data/datos_consolidados_shiny.rds"
           ruta_proc <- "data/processed/datos_consolidados_shiny.rds"
           stopifnot(file.exists(ruta_app), file.exists(ruta_proc))
@@ -64,6 +65,14 @@ jobs:
               "Desincronización entre %s (%s) y %s (%s). Ejecute scripts/master.R.",
               ruta_app, md5_app, ruta_proc, md5_proc
             ))
+          }
+
+          # Verifica que no existan descriptores ALTREP de {arrow} en el archivo serializado
+          bytes_gz <- readBin(ruta_app, "raw", n = file.info(ruta_app)$size)
+          bytes_un <- memDecompress(bytes_gz, type = "gzip")
+          ascii_rds <- rawToChar(bytes_un[bytes_un >= as.raw(32) & bytes_un <= as.raw(126)])
+          if (grepl("arrow::", ascii_rds, fixed = TRUE)) {
+            stop("El bundle Shiny contiene vectores ALTREP de {arrow}; materialícelos en base R.")
           }
 
           bundle <- readRDS(ruta_app)
@@ -78,9 +87,22 @@ jobs:
             stop("Faltan componentes en el bundle Shiny: ", paste(faltantes, collapse = ", "))
           }
 
+          validar_df <- function(df, nombre) {
+            stopifnot(is.data.frame(df), nrow(df) > 0L)
+            lens <- vapply(df, length, integer(1))
+            if (any(lens != nrow(df))) {
+              stop(sprintf("Columnas con longitud inconsistente en %s.", nombre))
+            }
+          }
+          validar_df(bundle$panel_localidades, "panel_localidades")
+          validar_df(bundle$clusters_perfiles, "clusters_perfiles")
+          validar_df(bundle$clusters_sentimiento$perfiles, "clusters_sentimiento$perfiles")
+          validar_df(bundle$measures_long, "measures_long")
+          validar_df(bundle$peak_docs$tabla_completa, "peak_docs$tabla_completa")
+
           n_locs <- length(unique(bundle$panel_localidades$codigo_localidad))
           stopifnot(n_locs == 19L, nrow(bundle$clusters_perfiles) == 19L)
-          cat(sprintf("OK: bundle Shiny verificado (%d localidades, MD5 %s).\n", n_locs, md5_app))
+          cat(sprintf("OK: bundle Shiny portable sin ALTREP verificado (%d localidades, MD5 %s).\n", n_locs, md5_app))
 
       - name: Verificar app/manifest.json para Posit Connect Cloud
         shell: python3 {0}

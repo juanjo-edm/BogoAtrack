@@ -9,7 +9,7 @@
 # 1. Configuración y Dependencias ----
 
 ## 1.1 Opciones globales y semilla ----
-options(scipen = 999)
+options(scipen = 999, arrow.use_altrep = FALSE)
 set.seed(20261014)
 
 ## 1.2 Carga de librerías ----
@@ -115,7 +115,31 @@ clusters_sentimiento_obj <- list(
 
 # 5. Empaquetado y Serialización del Bundle Consolidado ----
 
-bundle_shiny <- list(
+# Materializa cualquier vector ALTREP/ALTVEC (p. ej. de {arrow}) a vectores base R
+# puros para que app/app.R lea el .rds en entornos sin {arrow} (Posit Connect Cloud).
+materializar_base_r <- function(x) {
+  if (inherits(x, "sfc") || inherits(x, "sfg")) {
+    return(x)
+  }
+  if (is.data.frame(x)) {
+    for (nm in names(x)) {
+      x[[nm]] <- materializar_base_r(x[[nm]])
+    }
+    return(x)
+  }
+  if (is.list(x)) {
+    return(lapply(x, materializar_base_r))
+  }
+  if (is.atomic(x) && !is.null(x) && length(x) > 0L) {
+    copia <- vector(typeof(x), length(x))
+    copia[] <- unclass(x)
+    attributes(copia) <- attributes(x)
+    return(copia)
+  }
+  x
+}
+
+bundle_shiny <- materializar_base_r(list(
   panel_localidades    = panel_con_clusters,
   clusters_perfiles    = df_clusters,
   clusters_sentimiento = clusters_sentimiento_obj,
@@ -136,10 +160,16 @@ bundle_shiny <- list(
   meta_pipeline        = pipeline_sento$meta,
   fecha_generacion     = Sys.time(),
   horizonte            = "2022-2026"
-)
+))
 
 archivo_bundle_rds <- file.path(ruta_datos_clean, "datos_consolidados_shiny.rds")
 saveRDS(bundle_shiny, archivo_bundle_rds)
+
+# Auditoría de portabilidad: garantiza cero descriptores ALTREP de {arrow} en el .rds
+bytes_gz <- readBin(archivo_bundle_rds, "raw", n = file.info(archivo_bundle_rds)$size)
+bytes_un <- memDecompress(bytes_gz, type = "gzip")
+ascii_rds <- rawToChar(bytes_un[bytes_un >= as.raw(32) & bytes_un <= as.raw(126)])
+stopifnot(!grepl("arrow::", ascii_rds, fixed = TRUE))
 
 # Copia sincronizada dentro de app/data/ para despliegues autocontenidos (Posit Connect Cloud)
 ruta_app_data <- here::here("app", "data")
