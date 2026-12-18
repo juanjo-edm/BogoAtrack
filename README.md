@@ -1,5 +1,9 @@
 # Bogo-Atrack: hurtos denunciados y sentimiento mediático en Bogotá (2022-2026)
 
+[![CI - Bogo-Atrack](https://github.com/juanjo-edm/BogoAtrack/actions/workflows/ci.yml/badge.svg)](https://github.com/juanjo-edm/BogoAtrack/actions/workflows/ci.yml)
+
+**Tablero interactivo en vivo:** [Abrir Bogo-Atrack en Posit Connect Cloud](https://01a28734-cd6f-7691-0a22-205f64792bb4.share.connect.posit.cloud/)
+
 Bogo-Atrack es un proyecto de ciencia de datos en R que contrasta los registros oficiales de hurtos con la cobertura de prensa digital en las 19 localidades urbanas de Bogotá entre enero de 2022 y septiembre de 2026 (57 meses). Combina microdatos policiales de SIEDCO (684.007 denuncias en tres modalidades patrimoniales), proyecciones demográficas de la Secretaría Distrital de Salud y un corpus de 3.916 noticias de Google News (975 filtradas exactamente a las mismas tres modalidades) para medir si las zonas con mayores tasas delictivas reciben también mayor volumen y severidad en prensa.
 
 El repositorio incluye el pipeline reproducible de punta a punta en `scripts/`, un tablero interactivo en R Shiny en `app/` listo para despliegue continuo en Posit Connect Cloud, un informe técnico autocontenido en `reports/` y los cuadernos metodológicos de replicación en `notebook/`.
@@ -188,7 +192,7 @@ rsconnect::writeManifest(
 )
 ```
 
-Con la opción **Automatically publish on push** activada en Posit Connect Cloud (apuntando a `juanjo-edm/BogoAtrack`, rama `main` y archivo primario `app/app.R`), cada push a `main` publica automáticamente la nueva versión del tablero.
+Con la opción **Automatically publish on push** activa en Posit Connect Cloud (apuntando a `juanjo-edm/BogoAtrack`, rama `main` y archivo primario `app/app.R`), cada push a `main` actualiza automáticamente el tablero publicado en [https://01a28734-cd6f-7691-0a22-205f64792bb4.share.connect.posit.cloud/](https://01a28734-cd6f-7691-0a22-205f64792bb4.share.connect.posit.cloud/).
 
 ## Limitaciones y alcance de los datos
 

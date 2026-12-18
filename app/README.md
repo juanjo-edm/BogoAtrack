@@ -1,5 +1,7 @@
 # Aplicación interactiva R Shiny (`app/`): Bogo-Atrack
 
+**Versión publicada en vivo:** [https://01a28734-cd6f-7691-0a22-205f64792bb4.share.connect.posit.cloud/](https://01a28734-cd6f-7691-0a22-205f64792bb4.share.connect.posit.cloud/)
+
 Bogo-Atrack es el tablero interactivo del observatorio de hurto y sentimiento mediático en Bogotá (enero de 2022 a septiembre de 2026). Está construido en R Shiny con `{bslib}` (Bootstrap 5 en tema oscuro `#0E1116`), `{leaflet}` (teselas abiertas de OpenStreetMap con filtro CSS oscuro, sin llave API), `{plotly}` y `{DT}`.
 
 La interfaz organiza toda la lectura en dos colores:
